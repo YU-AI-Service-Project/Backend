@@ -25,7 +25,7 @@ class RecommendationController {
     RecommendationService.Result recommendations(@RequestParam double latitude, @RequestParam double longitude,
             @RequestParam(defaultValue = "3000") int radiusM, @RequestParam String profile,
             @RequestParam(required = false) BigDecimal minOutputKw, @RequestParam(defaultValue = "ARRIVAL_ETA") String mode,
-            @RequestParam(defaultValue = "3") int limit) {
+            @RequestParam(defaultValue = "3") int limit, @RequestParam(defaultValue = "false") boolean availableOnly) {
         if (limit < 1 || limit > 3) {
             throw StationApiError.invalid("INVALID_REQUEST", "limit");
         }
@@ -36,7 +36,7 @@ class RecommendationController {
             throw StationApiError.binding("INVALID_REQUEST", "mode", "UNSUPPORTED");
         }
         var filter = ChargerFilter.forRecommendation(profile, minOutputKw);
-        var search = StationSearch.of(latitude, longitude, radiusM, candidateLimit, false, "DISTANCE", filter);
+        var search = StationSearch.of(latitude, longitude, radiusM, candidateLimit, availableOnly, "DISTANCE", filter);
         return service.recommend(search, limit);
     }
 }

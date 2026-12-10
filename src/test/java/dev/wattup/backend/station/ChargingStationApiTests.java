@@ -179,6 +179,18 @@ class ChargingStationApiTests {
     }
 
     @Test
+    void recommendsOnlyFreshAvailableStationsWhenAvailableOnlyIsRequested() throws Exception {
+        var result = getPath("/api/recommendations?latitude=34.485678&longitude=128.345678&radiusM=500"
+                + "&profile=ALL&availableOnly=true");
+        assertThat(result.status()).isEqualTo(200);
+        assertThat(result.body().path("appliedFilters").path("availableOnly").asBoolean()).isTrue();
+        var items = result.body().path("items");
+        assertThat(items.size()).isEqualTo(1);
+        assertThat(items.path(0).path("stationId").asString()).isEqualTo(near);
+        assertThat(items.path(0).path("current").path("freshAvailableCount").asInt()).isPositive();
+    }
+
+    @Test
     void recommendsOnlyExistingCandidatesAndValidatesQuery() throws Exception {
         assertThat(getPath("/api/recommendations?latitude=0&longitude=0&profile=ALL").body()
                 .path("items").size()).isZero();

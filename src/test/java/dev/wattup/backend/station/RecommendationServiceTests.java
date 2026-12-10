@@ -50,7 +50,7 @@ class RecommendationServiceTests {
     }
 
     @Test
-    void usesOneRankingBasisForPartialPredictionsAndKeepsKnownProbabilities() {
+    void ranksPartialPredictionsWithOneFormulaAndLowersCandidatesWithoutForecast() {
         var first = station("B", 100, 1, 1);
         var second = station("C", 100, 1, 1);
         when(stations.recommendationCandidates(SEARCH)).thenReturn(candidates(second, first));
@@ -59,11 +59,26 @@ class RecommendationServiceTests {
                 .thenReturn(new PredictionService.Batch("request", List.of(prediction("B", 0.2))));
         var result = service.recommend(SEARCH, 3);
         assertThat(result.items()).extracting(RecommendationService.Item::stationId).containsExactly("B", "C");
-        assertThat(result.items().getFirst().score()).isEqualTo(result.items().getLast().score());
+        assertThat(result.items().getFirst().score()).isGreaterThan(result.items().getLast().score());
         assertThat(result.items().getFirst().prediction().probability()).isEqualTo(0.2);
         assertThat(result.items().getLast().prediction().probability()).isNull();
-        assertThat(result.rankingBasis()).isEqualTo("DISTANCE_CURRENT_STATUS_OUTPUT");
+        assertThat(result.items().getLast().reason()).contains("도착 예측 정보가 없어");
+        assertThat(result.rankingBasis()).isEqualTo("DISTANCE_CURRENT_STATUS_OUTPUT_PREDICTION");
         assertThat(result.warnings()).containsExactly("PREDICTION_PARTIAL", "ROUTE_RESULTS_INCOMPLETE");
+        assertThat(result.appliedFilters().availableOnly()).isFalse();
+    }
+
+    @Test
+    void closerCandidateWithUnknownStatusDoesNotBeatAConfirmedForecast() {
+        var unknownNearby = station("U", 90, 0, 0);
+        var confirmed = station("K", 2400, 1, 1);
+        when(stations.recommendationCandidates(SEARCH)).thenReturn(candidates(unknownNearby, confirmed));
+        var ids = List.of("U", "K");
+        when(predictions.predictForRecommendation(ids, PROFILE, 35.8, 128.7, null, inventories(ids)))
+                .thenReturn(new PredictionService.Batch("request", List.of(prediction("K", 0.98))));
+        var result = service.recommend(SEARCH, 3);
+        assertThat(result.items()).extracting(RecommendationService.Item::stationId).containsExactly("K", "U");
+        assertThat(result.rankingBasis()).isEqualTo("DISTANCE_CURRENT_STATUS_OUTPUT_PREDICTION");
     }
 
     @Test
