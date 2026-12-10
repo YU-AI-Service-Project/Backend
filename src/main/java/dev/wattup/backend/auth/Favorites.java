@@ -1,5 +1,6 @@
 package dev.wattup.backend.auth;
 
+import dev.wattup.backend.station.StatusConfirmation;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -43,21 +44,24 @@ class Favorites {
         }
         LocalDateTime freshAfter = AuthValues.utcNow().minusMinutes(10);
         var items = db.query("""
-                WITH selected AS (
+                WITH %s, selected AS (
                     SELECT favorite_id, station_id, created_at FROM user_favorites
                     WHERE user_id=:id ORDER BY created_at DESC, favorite_id DESC LIMIT :limit OFFSET :offset
                 )
                 SELECT f.station_id, f.created_at, s.station_id IS NOT NULL, s.station_name, s.address,
-                    COUNT(c.charger_id), COUNT(cs.last_observed_at), MIN(cs.last_observed_at),
+                    COUNT(c.charger_id), COUNT(cs.last_observed_at), MIN(%s),
                     COUNT(CASE WHEN cs.normalized_status='AVAILABLE' THEN 1 END)
                 FROM selected f
                 LEFT JOIN charging_stations s
                   ON s.station_id=f.station_id AND s.source_deleted=FALSE AND s.source_limited=FALSE
                 LEFT JOIN chargers c ON c.station_id=s.station_id AND c.source_deleted=FALSE AND c.source_limited=FALSE
                 LEFT JOIN charger_current_status cs ON cs.charger_id=c.charger_id
+                %s
                 GROUP BY f.favorite_id, f.station_id, f.created_at, s.station_id, s.station_name, s.address
                 ORDER BY f.created_at DESC, f.favorite_id DESC
-                """, Map.of("id", id, "limit", size, "offset", offset), (rs, i) -> {
+                """.formatted(StatusConfirmation.REGION_CTE, StatusConfirmation.CONFIRMED_AT, StatusConfirmation.JOIN),
+                Map.of("id", id, "limit", size, "offset", offset,
+                        "confirmSince", StatusConfirmation.since(Instant.now())), (rs, i) -> {
             boolean visible = rs.getBoolean(3);
             LocalDateTime oldest = rs.getObject(8, LocalDateTime.class);
             String freshness = oldest == null ? "UNKNOWN" : !oldest.isAfter(freshAfter) ? "STALE"
