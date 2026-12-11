@@ -41,8 +41,10 @@ class ChargingStationRepository {
                 .addValue("includeInventory", includeInventory)
                 .addValue("availableOnly", search.availableOnly())
                 .addValue("freshAfter", LocalDateTime.ofInstant(freshAfter, ZoneOffset.UTC))
-                .addValue("confirmSince", StatusConfirmation.since(Instant.now()));
+                .addValue("confirmSince", StatusConfirmation.since(Instant.now()))
+                .addValue("longUnknownBefore", StatusConfirmation.longUnknownBefore(Instant.now()));
         String filters = chargerConditions(params, search.filter());
+        String effective = StatusConfirmation.EFFECTIVE_STATUS;
         return jdbc.query("""
                 WITH %s, nearby AS (
                   SELECT s.station_id, s.station_name, s.address, s.latitude, s.longitude,
@@ -58,9 +60,9 @@ class ChargingStationRepository {
                     CASE WHEN :includeInventory THEN
                       JSON_OBJECTAGG(CAST(c.charger_id AS CHAR), COALESCE(c.inventory_run_id, 0))
                     END AS inventory,
-                    COUNT(CASE WHEN cs.normalized_status = 'AVAILABLE' THEN 1 END) AS available_count,
-                    COUNT(CASE WHEN cs.normalized_status = 'CHARGING' THEN 1 END) AS charging_count,
-                    COUNT(CASE WHEN cs.normalized_status = 'UNAVAILABLE' THEN 1 END) AS other_count,
+                    COUNT(CASE WHEN %s = 'AVAILABLE' THEN 1 END) AS available_count,
+                    COUNT(CASE WHEN %s = 'CHARGING' THEN 1 END) AS charging_count,
+                    COUNT(CASE WHEN %s = 'UNAVAILABLE' THEN 1 END) AS other_count,
                     COUNT(CASE WHEN cs.normalized_status = 'AVAILABLE' AND %s > :freshAfter
                           THEN 1 END) AS fresh_available_count,
                     COUNT(cs.last_observed_at) AS observed_count, MIN(%s) AS oldest_at
@@ -76,8 +78,9 @@ class ChargingStationRepository {
                 WHERE :availableOnly = FALSE OR fresh_available_count > 0
                 ORDER BY distance_m, station_id
                 LIMIT :limit
-                """.formatted(StatusConfirmation.REGION_CTE, ACTIVE_STATION, StatusConfirmation.CONFIRMED_AT,
-                StatusConfirmation.CONFIRMED_AT, StatusConfirmation.JOIN, filters), params, (rs, index) -> {
+                """.formatted(StatusConfirmation.REGION_CTE, ACTIVE_STATION, effective, effective, effective,
+                StatusConfirmation.CONFIRMED_AT, StatusConfirmation.CONFIRMED_AT, StatusConfirmation.JOIN, filters),
+                params, (rs, index) -> {
             int total = rs.getInt("total_count");
             int available = rs.getInt("available_count");
             int charging = rs.getInt("charging_count");
@@ -110,20 +113,21 @@ class ChargingStationRepository {
 
     List<StationViews.Charger> chargers(String id, ChargerFilter filter) {
         var params = new MapSqlParameterSource("stationId", id)
-                .addValue("confirmSince", StatusConfirmation.since(Instant.now()));
+                .addValue("confirmSince", StatusConfirmation.since(Instant.now()))
+                .addValue("longUnknownBefore", StatusConfirmation.longUnknownBefore(Instant.now()));
         String filters = chargerConditions(params, filter);
         return jdbc.query("""
                 WITH %s
                 SELECT c.source_charger_id, c.charger_type_code, c.connector_type_label, c.output_kw,
-                  COALESCE(cs.normalized_status, 'UNKNOWN') AS status, cs.raw_status_code,
+                  COALESCE(%s, 'UNKNOWN') AS status, cs.raw_status_code,
                   %s AS last_observed_at
                 FROM chargers c
                 LEFT JOIN charger_current_status cs ON cs.charger_id = c.charger_id
                 %s
                 WHERE c.station_id = :stationId AND %s
                 ORDER BY c.source_charger_id
-                """.formatted(StatusConfirmation.REGION_CTE, StatusConfirmation.CONFIRMED_AT,
-                StatusConfirmation.JOIN, filters), params, (rs, index) -> {
+                """.formatted(StatusConfirmation.REGION_CTE, StatusConfirmation.EFFECTIVE_STATUS,
+                StatusConfirmation.CONFIRMED_AT, StatusConfirmation.JOIN, filters), params, (rs, index) -> {
             String type = rs.getString("charger_type_code");
             return new StationViews.Charger(rs.getString("source_charger_id"), type,
                     connector(rs.getString("connector_type_label"), type), rs.getBigDecimal("output_kw"),

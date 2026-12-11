@@ -72,4 +72,19 @@ class EtaFeaturesTests {
                 List.of(valid, valid, unknown, valid, valid, valid, valid), 7, 0))
                 .isEmpty();
     }
+
+    @Test
+    void countsAChargerUnknownForHoursAsUnavailableInsteadOfBlockingTheStation() {
+        var dead = new EtaFeatures.Reading("9", "04", 100, null, AS_OF.minusSeconds(3 * 86400));
+        var briefly = new EtaFeatures.Reading("9", "04", 100, null, AS_OF.minusSeconds(1800));
+        var free = new EtaFeatures.Reading("2", "04", 100, null);
+        var withDead = List.of(free, dead);
+        var features = EtaFeatures.build(AS_OF, ChargerProfile.DC_COMBO,
+                List.of(withDead, withDead, withDead, withDead, withDead, withDead, withDead), 7, 0).orElseThrow();
+        assertThat(features).containsEntry("totalCount", 2).containsEntry("availableCount", 1)
+                .containsEntry("otherCount", 1).containsEntry("unknownCount", 0);
+        var withBrief = List.of(free, briefly);
+        assertThat(EtaFeatures.build(AS_OF, ChargerProfile.DC_COMBO,
+                List.of(withBrief, withBrief, withBrief, withBrief, withBrief, withBrief, withBrief), 7, 0)).isEmpty();
+    }
 }
