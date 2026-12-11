@@ -24,9 +24,12 @@ final class KecoCollectionSchedule {
 
     @Scheduled(cron = "0 */5 * * * *", zone = "Asia/Seoul")
     void refreshChangedStatuses() {
-        if (runs.hasFullSnapshot(region)) {
-            collector.collect(KecoEndpoint.CHANGED_STATUS);
+        if (!runs.hasFullSnapshot(region)) {
+            return;
         }
+        // 실패한 수집이나 10분 넘는 공백이 있으면 변경 조회만으로는 상태를 확인할 수 없다.
+        // 다음 정시 전체 조회(최대 1시간)를 기다리지 않고 바로 전체 조회로 다시 맞춘다.
+        collector.collect(runs.needsFullResync(region) ? KecoEndpoint.FULL_INVENTORY : KecoEndpoint.CHANGED_STATUS);
     }
 
     @Scheduled(fixedDelay = 5, timeUnit = TimeUnit.SECONDS)
