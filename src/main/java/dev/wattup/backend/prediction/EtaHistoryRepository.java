@@ -46,9 +46,17 @@ class EtaHistoryRepository {
                   SELECT 0 AS sample_index, CAST(:windowStart AS DATETIME(3)) AS sample_time
                   UNION ALL
                   SELECT sample_index + 1, sample_time + INTERVAL 5 MINUTE FROM sample_grid WHERE sample_index < 6
+                ), inventory_changes AS (
+                  SELECT c.station_id, MAX(change_run.completed_at) AS changed_at,
+                    COUNT(*) = COUNT(change_run.completed_at) AS confirmed
+                  FROM chargers c
+                  LEFT JOIN collection_runs change_run ON change_run.run_id = c.inventory_changed_run_id
+                    AND change_run.is_complete = TRUE AND change_run.status = 'SUCCEEDED'
+                  WHERE c.station_id IN (:stations) AND c.inventory_changed_run_id IS NOT NULL
+                  GROUP BY c.station_id
                 ), inventory AS (
                   SELECT s.station_id, s.latitude, s.longitude, c.charger_id, c.inventory_region,
-                    c.charger_type_code, c.output_kw, c.inventory_run_id
+                    c.charger_type_code, c.output_kw, c.inventory_changed_run_id
                 """ + INVENTORY + """
                 )
                 SELECT c.*, g.sample_index, o.raw_status_code, o.charge_started_at,
@@ -58,16 +66,8 @@ class EtaHistoryRepository {
                     WHERE delta.region_code = c.inventory_region AND delta.run_type = 'STATUS_DELTA'
                       AND delta.is_complete = TRUE AND delta.status = 'SUCCEEDED' AND delta.completed_at <= :asOf
                   ) END AS status_poll_at,
-                  NOT EXISTS (
-                    SELECT 1 FROM collection_runs newer_metadata
-                    WHERE newer_metadata.run_type = 'STATUS_FULL' AND newer_metadata.region_code = c.inventory_region
-                      AND newer_metadata.completed_at > :asOf AND newer_metadata.is_complete = TRUE
-                      AND newer_metadata.status = 'SUCCEEDED'
-                  ) AND (c.inventory_run_id IS NULL OR EXISTS (
-                    SELECT 1 FROM collection_runs metadata
-                    WHERE metadata.run_id = c.inventory_run_id AND metadata.completed_at <= :asOf
-                      AND metadata.is_complete = TRUE AND metadata.status = 'SUCCEEDED'
-                  )) AND EXISTS (
+                  (changes.station_id IS NULL OR (changes.confirmed AND changes.changed_at <= g.sample_time))
+                  AND EXISTS (
                     SELECT 1 FROM collection_runs delta
                     WHERE delta.region_code = c.inventory_region AND delta.run_type = 'STATUS_DELTA'
                       AND delta.is_complete = TRUE AND delta.status = 'SUCCEEDED'
@@ -86,6 +86,7 @@ class EtaHistoryRepository {
                   ) AS reliable
                 FROM inventory c
                 CROSS JOIN sample_grid g
+                LEFT JOIN inventory_changes changes ON changes.station_id = c.station_id
                 LEFT JOIN charger_status_observations o ON o.observation_id = (
                   SELECT h.observation_id FROM charger_status_observations h FORCE INDEX (idx_observation_charger_time)
                   JOIN collection_runs r ON h.collection_run_id = r.run_id
@@ -151,7 +152,7 @@ class EtaHistoryRepository {
         int sampleIndex = row.getInt("sample_index");
         BigDecimal outputKw = row.getBigDecimal("output_kw");
         if (sampleIndex == EtaFeatures.SAMPLE_COUNT - 1) {
-            history.inventory.put(row.getString("charger_id"), row.getLong("inventory_run_id"));
+            history.inventory.put(row.getString("charger_id"), row.getLong("inventory_changed_run_id"));
             if (outputKw == null) {
                 history.missingOutput = true;
             } else if (history.minimumOutputKw == null || outputKw.compareTo(history.minimumOutputKw) < 0) {

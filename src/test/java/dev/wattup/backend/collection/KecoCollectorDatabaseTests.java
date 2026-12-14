@@ -77,8 +77,13 @@ class KecoCollectorDatabaseTests {
         });
         try {
             var collector = collector(upstream);
-            assertThat(status(collector.collect(KecoEndpoint.FULL_INVENTORY).orElseThrow())).isEqualTo("SUCCEEDED");
-            assertThat(status(collector.collect(KecoEndpoint.FULL_INVENTORY).orElseThrow())).isEqualTo("SUCCEEDED");
+            long initial = collector.collect(KecoEndpoint.FULL_INVENTORY).orElseThrow();
+            long refresh = collector.collect(KecoEndpoint.FULL_INVENTORY).orElseThrow();
+            assertThat(status(initial)).isEqualTo("SUCCEEDED");
+            assertThat(status(refresh)).isEqualTo("SUCCEEDED");
+            assertThat(jdbc.queryForObject("SELECT inventory_run_id FROM chargers WHERE station_id=?",
+                    Long.class, "KECO:" + station)).isEqualTo(refresh);
+            assertThat(inventoryChangedRun(station)).isEqualTo(initial);
             assertThat(status(collector.collect(KecoEndpoint.CHANGED_STATUS).orElseThrow())).isEqualTo("SUCCEEDED");
             assertThat(status(collector.collect(KecoEndpoint.CHANGED_STATUS).orElseThrow())).isEqualTo("SUCCEEDED");
             assertThat(status(collector.collect(KecoEndpoint.CHANGED_STATUS).orElseThrow())).isEqualTo("SUCCEEDED");
@@ -100,6 +105,39 @@ class KecoCollectorDatabaseTests {
                 JOIN charger_status_observations o ON o.observation_id = c.latest_observation_id
                 WHERE c.charger_id = ? AND c.normalized_status = 'CHARGING'
                 """, String.class, charger)).isEqualTo("2026-11-24 03:04:30");
+    }
+
+    @Test
+    void advancesInventoryChangeOnlyForEffectiveChanges() throws IOException {
+        String station = "TEST" + UUID.randomUUID().toString().substring(0, 8);
+        String original = row(station, "2", "20261124120000", "");
+        String changedOutput = original.replace("\"output\":\"7\"", "\"output\":\"11\"");
+        var calls = new AtomicInteger();
+        HttpServer upstream = upstream(request -> switch (calls.incrementAndGet()) {
+            case 1 -> page(1, 1, original);
+            case 2, 3 -> page(1, 1, changedOutput);
+            default -> page(1, 0, "");
+        });
+        try {
+            var collector = collector(upstream);
+            long initial = collector.collect(KecoEndpoint.FULL_INVENTORY).orElseThrow();
+            assertThat(inventoryChangedRun(station)).isEqualTo(initial);
+            long changed = collector.collect(KecoEndpoint.FULL_INVENTORY).orElseThrow();
+            assertThat(inventoryChangedRun(station)).isEqualTo(changed);
+            long refreshed = collector.collect(KecoEndpoint.FULL_INVENTORY).orElseThrow();
+            assertThat(status(refreshed)).isEqualTo("SUCCEEDED");
+            assertThat(inventoryChangedRun(station)).isEqualTo(changed);
+            long removed = collector.collect(KecoEndpoint.FULL_INVENTORY).orElseThrow();
+            assertThat(isDeleted(station)).isTrue();
+            assertThat(inventoryChangedRun(station)).isEqualTo(removed);
+        } finally {
+            upstream.stop(0);
+        }
+    }
+
+    private Long inventoryChangedRun(String station) {
+        return jdbc.queryForObject("SELECT inventory_changed_run_id FROM chargers WHERE station_id=?",
+                Long.class, "KECO:" + station);
     }
 
     @Test

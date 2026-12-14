@@ -39,9 +39,20 @@ final class ChargerCollectionRepository {
         stations.values().forEach(this::upsertStation);
         jdbc.batchUpdate("""
                 INSERT INTO chargers (station_id, source_charger_id, charger_type_code, output_kw, charging_method,
-                    source_deleted, source_limited, last_metadata_seen_at, source_payload, inventory_region, inventory_run_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AS incoming
-                ON DUPLICATE KEY UPDATE charger_type_code = incoming.charger_type_code, output_kw = incoming.output_kw,
+                    source_deleted, source_limited, last_metadata_seen_at, source_payload, inventory_region,
+                    inventory_run_id, inventory_changed_run_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AS incoming
+                ON DUPLICATE KEY UPDATE inventory_changed_run_id = CASE
+                    WHEN (NOT chargers.source_deleted AND NOT chargers.source_limited)
+                        <> (incoming.inventory_changed_run_id IS NOT NULL)
+                        OR (incoming.inventory_changed_run_id IS NOT NULL AND (
+                            chargers.inventory_changed_run_id IS NULL
+                            OR NOT (chargers.charger_type_code <=> incoming.charger_type_code
+                                AND chargers.output_kw <=> incoming.output_kw
+                                AND chargers.inventory_region <=> incoming.inventory_region)))
+                    THEN incoming.inventory_run_id
+                    ELSE chargers.inventory_changed_run_id END,
+                    charger_type_code = incoming.charger_type_code, output_kw = incoming.output_kw,
                     charging_method = incoming.charging_method, source_deleted = incoming.source_deleted,
                     source_limited = incoming.source_limited, last_metadata_seen_at = incoming.last_metadata_seen_at,
                     source_payload = incoming.source_payload, inventory_region = incoming.inventory_region,
@@ -49,22 +60,26 @@ final class ChargerCollectionRepository {
                 """, batch, 500, (statement, observation) -> {
             KecoReading reading = observation.reading();
             JsonNode row = reading.attributes();
+            boolean deleted = isYes(row, "delYn");
+            boolean limited = isYes(row, "limitYn");
             statement.setString(1, reading.internalStationId());
             statement.setString(2, reading.chargerId());
             statement.setString(3, attribute(row, "chgerType"));
             statement.setBigDecimal(4, decimal(row, "output", 0, 999999));
             statement.setString(5, attribute(row, "method"));
-            statement.setBoolean(6, isYes(row, "delYn"));
-            statement.setBoolean(7, isYes(row, "limitYn"));
+            statement.setBoolean(6, deleted);
+            statement.setBoolean(7, limited);
             statement.setObject(8, observation.observedAt());
             statement.setString(9, row.toString());
             statement.setString(10, region);
             statement.setLong(11, runId);
+            statement.setObject(12, deleted || limited ? null : runId);
         });
         jdbc.update("""
-                UPDATE chargers SET source_deleted = TRUE
+                UPDATE chargers SET inventory_changed_run_id = IF(source_limited, inventory_changed_run_id, ?),
+                    source_deleted = TRUE
                 WHERE inventory_region = ? AND inventory_run_id < ? AND source_deleted = FALSE
-                """, region, runId);
+                """, runId, region, runId);
         jdbc.update("""
                 UPDATE charging_stations s SET source_deleted = TRUE
                 WHERE s.source_deleted = FALSE AND EXISTS (
