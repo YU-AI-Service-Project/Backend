@@ -1,6 +1,7 @@
 package dev.wattup.backend.prediction;
 
 import dev.wattup.backend.station.ChargerProfile;
+import dev.wattup.backend.station.StatusConfirmation;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -23,7 +24,8 @@ final class EtaFeatures {
     static Optional<Map<String, Number>> build(Instant asOf, ChargerProfile profile, List<List<Reading>> samples,
                                                int reliableSamples, int changes) {
         if (reliableSamples != SAMPLE_COUNT || samples.size() != SAMPLE_COUNT
-                || samples.stream().anyMatch(sample -> sample.isEmpty() || sample.stream().anyMatch(Reading::unknown))) {
+                || samples.stream().anyMatch(sample -> sample.isEmpty()
+                        || sample.stream().anyMatch(reading -> reading.unknownAt(asOf)))) {
             return Optional.empty();
         }
         var current = samples.getLast();
@@ -136,6 +138,12 @@ final class EtaFeatures {
                 case "2", "3", "4", "5", "6" -> false;
                 default -> true;
             };
+        }
+
+        /** 오래 미확인인 충전기는 이용 불가(기타)로 세어 충전소 전체의 예측을 막지 않는다. */
+        boolean unknownAt(Instant asOf) {
+            return unknown() && !(status != null && providerStatusAt != null
+                    && providerStatusAt.isBefore(asOf.minus(StatusConfirmation.LONG_UNKNOWN)));
         }
     }
 }

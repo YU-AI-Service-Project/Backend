@@ -51,6 +51,33 @@ final class CollectionRunRepository {
                 """, Boolean.class, region));
     }
 
+    /**
+     * 마지막 성공 전체 조회 이후 실패·일부 수집이 있었거나, 성공한 수집 사이에 10분 넘는 공백이 생겼으면 true.
+     * 공단 호출 한도를 지키기 위해 전체 조회를 시작한 지 15분이 지나지 않았으면 false.
+     */
+    boolean needsFullResync(String region) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                WITH last_full AS (
+                  SELECT MAX(started_at) AS started_at FROM collection_runs
+                  WHERE run_type = 'STATUS_FULL' AND region_code = ? AND status = 'SUCCEEDED' AND is_complete = TRUE
+                ), recent_full AS (
+                  SELECT MAX(started_at) AS started_at FROM collection_runs
+                  WHERE run_type = 'STATUS_FULL' AND region_code = ?
+                ), last_ok AS (
+                  SELECT MAX(started_at) AS started_at FROM collection_runs
+                  WHERE run_type IN ('STATUS_FULL', 'STATUS_DELTA') AND region_code = ?
+                    AND status = 'SUCCEEDED' AND is_complete = TRUE
+                )
+                SELECT (SELECT started_at FROM recent_full) < UTC_TIMESTAMP(3) - INTERVAL 15 MINUTE AND (
+                  EXISTS (
+                    SELECT 1 FROM collection_runs bad, last_full
+                    WHERE bad.region_code = ? AND bad.run_type IN ('STATUS_FULL', 'STATUS_DELTA')
+                      AND bad.status IN ('PARTIAL', 'FAILED') AND bad.started_at >= last_full.started_at
+                  ) OR (SELECT started_at FROM last_ok) < UTC_TIMESTAMP(3) - INTERVAL 600 SECOND
+                )
+                """, Boolean.class, region, region, region, region));
+    }
+
     void closeInterruptedRuns(LocalDateTime now) {
         jdbc.update("""
                 UPDATE collection_runs SET status = 'FAILED', completed_at = ?, error_code = 'RUN_INTERRUPTED'

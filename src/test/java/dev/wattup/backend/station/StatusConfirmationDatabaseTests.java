@@ -46,6 +46,16 @@ class StatusConfirmationDatabaseTests {
                 assertThat(service.status(gap, ALL).freshness()).isEqualTo(StationViews.Freshness.STALE);
                 assertThat(service.status(failed, ALL).freshness()).isEqualTo(StationViews.Freshness.STALE);
                 assertThat(service.status(noDelta, ALL).freshness()).isEqualTo(StationViews.Freshness.STALE);
+
+                // 공단이 '상태미확인'으로 보낸 지 오래된 충전기는 이용 불가로, 막 미확인이 된 충전기는 미확인으로 센다
+                String dead = fixture.region("93", 45, List.of(40, 35, 30, 25, 20, 15, 10, 5), List.of());
+                fixture.setStatus(dead, "9", "UNKNOWN", 48 * 60);
+                String brief = fixture.region("92", 45, List.of(40, 35, 30, 25, 20, 15, 10, 5), List.of());
+                fixture.setStatus(brief, "9", "UNKNOWN", 30);
+                var deadCurrent = service.status(dead, ALL).current();
+                assertThat(deadCurrent.unknownCount()).isZero();
+                assertThat(deadCurrent.otherCount()).isEqualTo(1);
+                assertThat(service.status(brief, ALL).current().unknownCount()).isEqualTo(1);
             } finally {
                 fixture.cleanUp();
             }
@@ -94,6 +104,14 @@ class StatusConfirmationDatabaseTests {
                     VALUES (?, ?, '2', 'AVAILABLE', ?)
                     """, charger, observation, observedAt);
             return station;
+        }
+
+        void setStatus(String station, String raw, String normalized, int providerMinutesAgo) {
+            jdbc.update("""
+                    UPDATE charger_current_status cs JOIN chargers c ON c.charger_id = cs.charger_id
+                    SET cs.raw_status_code = ?, cs.normalized_status = ?, cs.provider_status_updated_at = ?
+                    WHERE c.station_id = ?
+                    """, raw, normalized, now.minusMinutes(providerMinutesAgo), station);
         }
 
         private long run(String code, String type, String status, LocalDateTime startedAt) {

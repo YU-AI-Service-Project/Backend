@@ -31,6 +31,14 @@ class KecoCollectionScheduleTests {
     }
 
     @Test
+    void resynchronizesWithAFullSnapshotAfterAFailedOrMissingCollection() {
+        when(runs.hasFullSnapshot("27")).thenReturn(true);
+        when(runs.needsFullResync("27")).thenReturn(true);
+        schedule.refreshChangedStatuses();
+        verify(collector).collect(KecoEndpoint.FULL_INVENTORY);
+    }
+
+    @Test
     void collectsInventoryAndFullStatusTogether() {
         schedule.refreshFullSnapshot();
         verify(collector).collect(KecoEndpoint.FULL_INVENTORY);

@@ -1,5 +1,6 @@
 package dev.wattup.backend.station;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -20,6 +21,11 @@ import java.time.temporal.ChronoUnit;
 public final class StatusConfirmation {
     /** 변경 조회 창. {@code CollectionRunRepository#start}의 window_from과 같아야 한다. */
     static final int DELTA_WINDOW_SECONDS = 600;
+    /**
+     * 공단이 '상태미확인(9)'·'통신이상(1)'으로 보낸 지 이만큼 지난 충전기는 일시적 오류가 아니라 사용할 수 없는 충전기로 본다.
+     * 2026-11 대구 수집에서 이 상태의 97%는 6시간 안에 풀렸고, 남은 충전기 대부분은 7일 넘게 그대로였다.
+     */
+    public static final Duration LONG_UNKNOWN = Duration.ofHours(6);
     /** 전체 조회는 1시간마다 실행된다. 여유를 두고 3시간 안의 수집 기록만 본다. */
     private static final long LOOKBACK_HOURS = 3;
 
@@ -64,7 +70,20 @@ public final class StatusConfirmation {
                   THEN GREATEST(cs.last_observed_at, rc.confirmed_at)
                   ELSE cs.last_observed_at END)""";
 
+    /**
+     * charger_current_status 별칭 cs 기준 화면용 상태. 오래 미확인인 충전기는 'UNAVAILABLE'(이용 불가)로 센다.
+     * 파라미터 :longUnknownBefore 가 필요하다({@link #longUnknownBefore(Instant)}).
+     */
+    public static final String EFFECTIVE_STATUS = """
+            (CASE WHEN cs.normalized_status = 'UNKNOWN' AND cs.provider_status_updated_at IS NOT NULL
+                       AND cs.provider_status_updated_at < :longUnknownBefore THEN 'UNAVAILABLE'
+                  ELSE cs.normalized_status END)""";
+
     private StatusConfirmation() {
+    }
+
+    public static LocalDateTime longUnknownBefore(Instant now) {
+        return LocalDateTime.ofInstant(now.minus(LONG_UNKNOWN), ZoneOffset.UTC);
     }
 
     public static LocalDateTime since(Instant now) {
