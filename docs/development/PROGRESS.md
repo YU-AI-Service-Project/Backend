@@ -40,6 +40,7 @@
 - 동일한 합성 충전기 이력으로 ZIP의 `observation_builder.py`와 Java 계산의 입력 필드 29개를 대조했다. `predict_eta.py` 오프라인 재생에서 15분 격자, 확률 `0.975582926408748`, 지연 및 이력 부족 시 확률 `null`을 확인했다. 이는 재현용 결과다.
 - 로컬 Java 25·MySQL 8.4에서 `mvnw.cmd clean verify` 전체 34개 통과. 단건과 최대 30건, 일부 장애, 잘못 매칭된 예측 시각을 검증했다. 운영 데이터 규모, 카카오 실호출 및 실제 FastAPI 배포 연동은 미검증이다. 모델 카드는 `production_ready=false`다.
 - [PR CI](https://github.com/YU-AI-Service-Project/Backend/actions/runs/45363662885)에서 전체 테스트 34개가 통과했다.
+- 정기 전체 수집에서 예측 대상 충전기 구성과 출력이 같으면 검증된 상태 이력을 이어 사용한다. Flyway V12는 마지막 수집 회차와 마지막 구성 변경 회차를 구분한다. 실제 구성 변경과 불완전한 상태 수집은 30분 이력 검증에 반영한다.
 
 ## 범주 D 검증과 인계
 

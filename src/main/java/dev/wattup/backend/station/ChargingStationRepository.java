@@ -58,7 +58,7 @@ class ChargingStationRepository {
                   SELECT n.station_id, n.station_name, n.address, n.latitude, n.longitude, n.distance_m,
                     COUNT(*) AS total_count, MAX(c.output_kw) AS output_kw,
                     CASE WHEN :includeInventory THEN
-                      JSON_OBJECTAGG(CAST(c.charger_id AS CHAR), COALESCE(c.inventory_run_id, 0))
+                      JSON_OBJECTAGG(CAST(c.charger_id AS CHAR), COALESCE(c.inventory_changed_run_id, 0))
                     END AS inventory,
                     COUNT(CASE WHEN %s = 'AVAILABLE' THEN 1 END) AS available_count,
                     COUNT(CASE WHEN %s = 'CHARGING' THEN 1 END) AS charging_count,

@@ -292,7 +292,15 @@ class EtaHistoryTests {
                         .containsEntry("availableCount", 2).containsEntry("availableLag30", 1);
 
                 long newerFull = run(jdbc, "STATUS_FULL", "XY", GRID_END.plusMinutes(1), 0, true);
-                assertThat(history.load(List.of(station), ChargerProfile.AC_SLOW, AS_OF).get(station).features()).isEmpty();
+                jdbc.update("UPDATE chargers SET inventory_run_id=? WHERE station_id=?", newerFull, station);
+                assertThat(history.load(List.of(station), ChargerProfile.AC_SLOW, AS_OF).get(station).features())
+                        .containsEntry("availableCount", 2).containsEntry("availableLag30", 1);
+                jdbc.update("UPDATE chargers SET source_deleted=TRUE, inventory_changed_run_id=? WHERE charger_id=?",
+                        newerFull, newCharger);
+                assertThat(history.load(List.of(station), ChargerProfile.AC_SLOW, AS_OF).get(station).features())
+                        .isEmpty();
+                jdbc.update("UPDATE chargers SET source_deleted=FALSE, inventory_changed_run_id=NULL WHERE charger_id=?",
+                        newCharger);
                 jdbc.update("DELETE FROM collection_runs WHERE run_id = ?", newerFull);
 
                 run(jdbc, "STATUS_DELTA", "XY", GRID_END.minusMinutes(2), 0, false);
